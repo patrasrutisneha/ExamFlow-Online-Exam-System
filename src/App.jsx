@@ -4,115 +4,6 @@ import "./App.css";
 import StudentDashboard from "./pages/StudentDashboard_temp.jsx";
 import AdminDashboard from "./pages/AdminDashboard_temp.jsx";
 
-// ALL 7 STUDENTS
-const defaultStudents = [
-  {
-    id: 1,
-    name: "Sruti Sneha Patra",
-    roll: "S24C029",
-    course: "BCA",
-    email: "patrasrutisneha@gmail.com",
-    studentPassword: "sruti123",
-  },
-  {
-    id: 2,
-    name: "Sandhya Das",
-    roll: "S24C011",
-    course: "BCA",
-    email: "sandhya@gmail.com",
-    studentPassword: "sandhya123",
-  },
-  {
-    id: 3,
-    name: "Rahul Das",
-    roll: "S24C099",
-    course: "BCA",
-    email: "rahul@gmail.com",
-    studentPassword: "rahul123",
-  },
-  {
-    id: 4,
-    name: "Kaberi Das",
-    roll: "S24C034",
-    course: "BCA",
-    email: "kaberi@gmail.com",
-    studentPassword: "kaberi123",
-  },
-  {
-    id: 5,
-    name: "Laxmi Sahu",
-    roll: "S24C045",
-    course: "BCA",
-    email: "laxmi@gmail.com",
-    studentPassword: "laxmi123",
-  },
-  {
-    id: 6,
-    name: "Manini Das",
-    roll: "S24C023",
-    course: "BCA",
-    email: "manini@gmail.com",
-    studentPassword: "manini123",
-  },
-  {
-    id: 7,
-    name: "Lipsa Rani Nayak",
-    roll: "S24C025",
-    course: "BCA",
-    email: "lipsa@gmail.com",
-    studentPassword: "Lipsa123",
-  },
-];
-
-// LOAD AND MERGE STUDENT DATA
-function getAllStudents() {
-  try {
-    const savedData = JSON.parse(
-      localStorage.getItem("examflow_students") || "[]"
-    );
-
-    const savedStudents = Array.isArray(savedData)
-      ? savedData
-      : [];
-
-    const allStudents = [...defaultStudents];
-
-    savedStudents.forEach((savedStudent) => {
-      const index = allStudents.findIndex(
-        (student) => student.roll === savedStudent.roll
-      );
-
-      if (index !== -1) {
-        allStudents[index] = {
-          ...allStudents[index],
-          ...savedStudent,
-        };
-      } else {
-        allStudents.push(savedStudent);
-      }
-    });
-
-    // Ensure default login credentials remain available
-    return allStudents.map((student) => {
-      const defaultStudent = defaultStudents.find(
-        (item) => item.roll === student.roll
-      );
-
-      if (defaultStudent) {
-        return {
-          ...student,
-          email: defaultStudent.email,
-          studentPassword: defaultStudent.studentPassword,
-        };
-      }
-
-      return student;
-    });
-  } catch (error) {
-    return [...defaultStudents];
-  }
-}
-
 function App() {
   const [role, setRole] = useState("student");
   const [loggedIn, setLoggedIn] = useState(false);
@@ -120,68 +11,108 @@ function App() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [currentStudent, setCurrentStudent] = useState(null);
+  const [loading, setLoading] = useState(false);
 
-  const handleLogin = (e) => {
+  // LOGIN
+  const handleLogin = async (e) => {
     e.preventDefault();
     setError("");
 
     const enteredEmail = email.trim().toLowerCase();
-    const enteredPassword = password.trim();
+    const enteredPassword = password;
 
-    // ADMIN LOGIN
+    // ADMIN LOGIN THROUGH BACKEND
     if (role === "admin") {
-      if (
-        enteredEmail === "patrasrutisneha@gmail.com" &&
-        enteredPassword === "sruti123"
-      ) {
+      try {
+        setLoading(true);
+
+        const response = await fetch(
+          "http://localhost:5000/api/admin/login",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              email: enteredEmail,
+              password: enteredPassword,
+            }),
+          }
+        );
+
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+          setError(data.message || "Invalid Admin Email or Password!");
+          return;
+        }
+
+        // Save Admin Token
+        localStorage.setItem("examflow_admin_token", data.token);
+
         setCurrentStudent(null);
         setLoggedIn(true);
-      } else {
-        setError("Invalid Admin Email or Password!");
+        setPassword("");
+        setEmail("");
+
+      } catch (error) {
+        setError("Admin Server Connection Failed!");
+      } finally {
+        setLoading(false);
       }
 
       return;
     }
 
-    // STUDENT LOGIN
+    // STUDENT LOGIN THROUGH MONGODB
     try {
-      const allStudents = getAllStudents();
+      setLoading(true);
 
-      const matchedStudent = allStudents.find((student) => {
-        const studentEmail = String(student.email || "")
-          .trim()
-          .toLowerCase();
+      const response = await fetch(
+        "http://localhost:5000/api/students/login",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            email: enteredEmail,
+            password: enteredPassword,
+          }),
+        }
+      );
 
-        const savedPassword =
-          student.studentPassword || student.password || "";
+      const data = await response.json();
 
-        return (
-          studentEmail === enteredEmail &&
-          String(savedPassword).trim() === enteredPassword
-        );
-      });
-
-      if (matchedStudent) {
-        setCurrentStudent(matchedStudent);
-        setLoggedIn(true);
-
-        // Save student records
-        localStorage.setItem(
-          "examflow_students",
-          JSON.stringify(allStudents)
-        );
-      } else {
+      if (!response.ok || !data.success) {
         setError(
-          "Invalid Student Email or Password! Please check your details."
+          data.message || "Invalid Student Email or Password!"
         );
+        return;
       }
+
+      // Save Student Token
+      localStorage.setItem("examflow_token", data.token);
+
+      setCurrentStudent(data.student);
+      setLoggedIn(true);
+      setPassword("");
+      setEmail("");
+
     } catch (error) {
-      setError("Student data could not be loaded. Please try again.");
+      setError(
+        "Server connection failed. Please start backend server."
+      );
+    } finally {
+      setLoading(false);
     }
   };
 
   // LOGOUT
   const handleLogout = () => {
+    localStorage.removeItem("examflow_token");
+    localStorage.removeItem("examflow_admin_token");
+
     setLoggedIn(false);
     setCurrentStudent(null);
     setEmail("");
@@ -278,6 +209,7 @@ function App() {
               onChange={(e) => {
                 setRole(e.target.value);
                 setError("");
+                setPassword("");
               }}
             >
               <option value="student">Student</option>
@@ -316,8 +248,10 @@ function App() {
               </p>
             )}
 
-            <button type="submit">
-              Login to Dashboard →
+            <button type="submit" disabled={loading}>
+              {loading
+                ? "Please Wait..."
+                : "Login to Dashboard →"}
             </button>
           </form>
 

@@ -1,27 +1,5 @@
-import { useState, useEffect } from "react";
 
-import {
-  upscCivilServicesQuestions,
-  upscNdaQuestions,
-  upscCdsQuestions,
-  sscCglQuestions,
-  sscChslQuestions,
-  sscMtsQuestions,
-  sscGdQuestions,
-  rrbNtpcQuestions,
-  rrbGroupDQuestions,
-  rrbAlpQuestions,
-  ibpsPoQuestions,
-  ibpsClerkQuestions,
-  sbiPoQuestions,
-  sbiClerkQuestions,
-  opscQuestions,
-  osscCglQuestions,
-  ossscRiQuestions,
-  odishaPoliceConstableQuestions,
-  odishaPoliceSiQuestions,
-  defenceAgniveerQuestions,
-} from "./questionBank";
+import { useState, useEffect } from "react";
 
 function ExamPage({ exam, onBack, onSubmit }) {
   const examTitle =
@@ -29,36 +7,16 @@ function ExamPage({ exam, onBack, onSubmit }) {
       ? exam
       : exam?.title || exam?.name || exam?.examName || "UPSC Civil Services";
 
-  const questionBank = {
-    "UPSC Civil Services": upscCivilServicesQuestions,
-    "UPSC NDA": upscNdaQuestions,
-    "UPSC CDS": upscCdsQuestions,
-    "SSC CGL": sscCglQuestions,
-    "SSC CHSL": sscChslQuestions,
-    "SSC MTS": sscMtsQuestions,
-    "SSC GD Constable": sscGdQuestions,
-    "RRB NTPC": rrbNtpcQuestions,
-    "RRB Group D": rrbGroupDQuestions,
-    "RRB ALP": rrbAlpQuestions,
-    "IBPS PO": ibpsPoQuestions,
-    "IBPS Clerk": ibpsClerkQuestions,
-    "SBI PO": sbiPoQuestions,
-    "SBI Clerk": sbiClerkQuestions,
-    OPSC: opscQuestions,
-    "OSSC CGL": osscCglQuestions,
-    "OSSSC RI / ARI / Amin": ossscRiQuestions,
-    "Odisha Police Constable": odishaPoliceConstableQuestions,
-    "Odisha Police SI": odishaPoliceSiQuestions,
-    "Defence Agniveer": defenceAgniveerQuestions,
-  };
-
-  const selectedQuestions = questionBank[examTitle] || upscCivilServicesQuestions;
+  // Questions come from MongoDB
+  const selectedQuestions = Array.isArray(exam?.questions)
+    ? exam.questions
+    : [];
 
   const questions = selectedQuestions.map((item, index) => ({
     id: index + 1,
-    question: item[0],
-    options: item[1],
-    answer: item[2],
+    question: item.question,
+    options: item.options,
+    answer: item.options.indexOf(item.correctAnswer),
   }));
 
   const [currentQuestion, setCurrentQuestion] = useState(0);
@@ -69,7 +27,7 @@ function ExamPage({ exam, onBack, onSubmit }) {
 
   // Timer
   useEffect(() => {
-    if (submitted) return;
+    if (submitted || questions.length === 0) return;
 
     const timer = setInterval(() => {
       setTimeLeft((previousTime) => {
@@ -108,7 +66,7 @@ function ExamPage({ exam, onBack, onSubmit }) {
 
   // Submit exam
   const handleSubmit = () => {
-    if (submitted) return;
+    if (submitted || questions.length === 0) return;
 
     let correct = 0;
 
@@ -145,7 +103,6 @@ function ExamPage({ exam, onBack, onSubmit }) {
   };
 
   const answeredCount = Object.keys(answers).length;
-
   const current = questions[currentQuestion];
 
   // Result screen
@@ -204,6 +161,30 @@ function ExamPage({ exam, onBack, onSubmit }) {
 
           <p style={styles.dateText}>
             Time: {result.time}
+          </p>
+
+          <button style={styles.backButton} onClick={onBack}>
+            Back to Exams
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // No questions available
+  if (questions.length === 0) {
+    return (
+      <div style={styles.page}>
+        <div style={styles.resultCard}>
+          <h1 style={styles.resultHeading}>
+            Questions Not Available
+          </h1>
+
+          <h2 style={styles.examName}>{examTitle}</h2>
+
+          <p style={styles.dateText}>
+            Questions for this exam have not been added yet.
+            Please try another exam or come back later.
           </p>
 
           <button style={styles.backButton} onClick={onBack}>

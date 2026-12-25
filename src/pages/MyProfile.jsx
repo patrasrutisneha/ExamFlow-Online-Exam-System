@@ -1,12 +1,58 @@
 
+import { useState, useEffect } from "react";
+
+const API_URL = "http://localhost:5000/api/students";
+
 function MyProfile({ student, onBack }) {
-  const currentStudent = student || {
-    name: "Student",
-    roll: "",
-    course: "BCA",
-    marks: 0,
-    email: ""
-  };
+  const [currentStudent, setCurrentStudent] = useState(
+    student || {
+      name: "Student",
+      roll: "",
+      course: "BCA",
+      marks: 0,
+      email: ""
+    }
+  );
+
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const loadStudentProfile = async () => {
+      const roll = student?.roll || student?.studentRoll;
+
+      if (!roll) return;
+
+      try {
+        setLoading(true);
+        setError("");
+
+        const response = await fetch(API_URL);
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+          throw new Error("Unable to load student information.");
+        }
+
+        const matchedStudent = (data.students || []).find(
+          (item) => item.roll === roll
+        );
+
+        if (matchedStudent) {
+          setCurrentStudent(matchedStudent);
+        } else {
+          setError("Student details not found in MongoDB.");
+        }
+      } catch (err) {
+        console.log("Profile loading error:", err);
+        setError("Unable to connect to MongoDB. Showing available profile details.");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadStudentProfile();
+  }, [student]);
 
   const profileStyle = {
     background: "white",
@@ -25,7 +71,8 @@ function MyProfile({ student, onBack }) {
   const valueStyle = {
     color: "#1e293b",
     fontSize: "17px",
-    fontWeight: "bold"
+    fontWeight: "bold",
+    overflowWrap: "anywhere"
   };
 
   return (
@@ -71,6 +118,18 @@ function MyProfile({ student, onBack }) {
           View your personal and academic information.
         </p>
 
+        {loading && (
+          <p style={{ color: "#4338ca" }}>
+            Loading profile from MongoDB...
+          </p>
+        )}
+
+        {error && (
+          <p style={{ color: "#dc2626" }}>
+            {error}
+          </p>
+        )}
+
         <div
           style={{
             background: "white",
@@ -115,17 +174,23 @@ function MyProfile({ student, onBack }) {
 
         <div style={profileStyle}>
           <p style={labelStyle}>Roll Number</p>
-          <p style={valueStyle}>{currentStudent.roll || "Not Available"}</p>
+          <p style={valueStyle}>
+            {currentStudent.roll || "Not Available"}
+          </p>
         </div>
 
         <div style={profileStyle}>
           <p style={labelStyle}>Email</p>
-          <p style={valueStyle}>{currentStudent.email || "Not Available"}</p>
+          <p style={valueStyle}>
+            {currentStudent.email || "Not Available"}
+          </p>
         </div>
 
         <div style={profileStyle}>
           <p style={labelStyle}>Course</p>
-          <p style={valueStyle}>{currentStudent.course || "BCA"}</p>
+          <p style={valueStyle}>
+            {currentStudent.course || "BCA"}
+          </p>
         </div>
 
         <div style={profileStyle}>

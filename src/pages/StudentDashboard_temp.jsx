@@ -6,149 +6,260 @@ import ExamPage from "./ExamPage";
 import MyResults from "./MyResults";
 import MyProfile from "./MyProfile";
 
-function getSavedResults() {
-  try {
-    const saved = JSON.parse(
-      localStorage.getItem("examflow_results") || "[]"
-    );
-    return Array.isArray(saved) ? saved : [];
-  } catch {
-    return [];
-  }
-}
-
-function getStudentDetails(student) {
-  return {
-    name: student?.name || "Student",
-    roll: student?.roll || student?.rollNumber || "",
-    course: student?.course || "BCA",
-    email: student?.email || "",
-    marks: student?.marks ?? 0,
-    semester: student?.semester || "5th Semester",
-    college:
-      student?.college ||
-      "Sparsh College of Computer and Management"
-  };
-}
+const API_URL = "http://localhost:5000/api";
 
 function StudentDashboard({ student: loggedInStudent, onLogout }) {
-  const student = getStudentDetails(loggedInStudent);
+  const student = loggedInStudent || {
+    name: "Student",
+    roll: "",
+    course: "BCA",
+    email: "",
+  };
 
-  const [results, setResults] = useState(getSavedResults);
-  const [selectedExam, setSelectedExam] = useState(null);
   const [showExams, setShowExams] = useState(false);
+  const [selectedExam, setSelectedExam] = useState(null);
   const [showResults, setShowResults] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [results, setResults] = useState([]);
+
+  // LOAD RESULTS FROM MONGODB
+  const loadResults = async () => {
+    try {
+      const saved = JSON.parse(
+        localStorage.getItem("examflow_results") || "[]"
+      );
+
+      const studentRoll = student.roll || student.rollNumber || "";
+      const studentEmail = student.email || "";
+
+      const localResults = Array.isArray(saved)
+        ? saved.filter(
+            (item) =>
+              item.studentRoll === studentRoll ||
+              item.studentEmail === studentEmail
+          )
+        : [];
+
+      if (!studentRoll) {
+        setResults(localResults);
+        return;
+      }
+
+      const token = localStorage.getItem("examflow_token");
+
+      if (!token) {
+        setResults(localResults);
+        return;
+      }
+
+      const response = await fetch(
+        `${API_URL}/results/student/${encodeURIComponent(studentRoll)}`,
+        {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error("Could not load results from MongoDB");
+      }
+
+      const data = await response.json();
+
+      const mongoResults = Array.isArray(data.results)
+        ? data.results
+        : [];
+
+      const mergedResults = [...mongoResults];
+
+      localResults.forEach((localItem) => {
+        const alreadyExists = mongoResults.some(
+          (mongoItem) =>
+            (localItem._id && localItem._id === mongoItem._id) ||
+            (
+              localItem.examName === mongoItem.examName &&
+              localItem.examDate === mongoItem.examDate &&
+              localItem.score === mongoItem.score &&
+              localItem.total === mongoItem.total
+            )
+        );
+
+        if (!alreadyExists) {
+          mergedResults.push(localItem);
+        }
+      });
+
+      setResults(mergedResults);
+    } catch (error) {
+      console.log("MongoDB result loading error:", error);
+
+      try {
+        const saved = JSON.parse(
+          localStorage.getItem("examflow_results") || "[]"
+        );
+
+        const studentResults = Array.isArray(saved)
+          ? saved.filter(
+              (item) =>
+                item.studentRoll ===
+                  (student.roll || student.rollNumber || "") ||
+                item.studentEmail === (student.email || "")
+            )
+          : [];
+
+        setResults(studentResults);
+      } catch {
+        setResults([]);
+      }
+    }
+  };
 
   useEffect(() => {
-    setResults(getSavedResults());
-  }, []);
+    loadResults();
+  }, [student.roll, student.rollNumber, student.email]);
 
-  // Only logged-in student's results
-  const myResults = results.filter((result) => {
-    if (result.studentRoll && student.roll) {
-      return (
-        String(result.studentRoll).toLowerCase() ===
-        String(student.roll).toLowerCase()
-      );
-    }
-
-    return (
-      String(result.studentName || "").toLowerCase() ===
-      String(student.name).toLowerCase()
-    );
-  });
-
-  // Dashboard calculations
   const totalExams = 20;
-  const examsAttended = myResults.length;
+  const examsAttended = results.length;
 
   const averageScore =
     examsAttended > 0
       ? Math.round(
-          myResults.reduce(
-            (sum, result) => {
-              const percentage = Number(
-                result.percentage ??
-                (
-                  Number(result.totalMarks ?? result.total) > 0
-                    ? (
-                        Number(result.obtainedMarks ?? result.score) /
-                        Number(result.totalMarks ?? result.total)
-                      ) * 100
-                    : 0
-                )
-              );
-
-              return sum + percentage;
-            },
+          results.reduce(
+            (sum, item) =>
+              sum +
+              (Number(item.percentage) ||
+                (Number(item.total) > 0
+                  ? (Number(item.score) / Number(item.total)) * 100
+                  : 0)),
             0
           ) / examsAttended
         )
       : 0;
 
-  const recentResults = [...myResults]
-    .sort((a, b) => Number(b.id || 0) - Number(a.id || 0))
-    .slice(0, 5);
+  const recentResults = [...results].reverse().slice(0, 5);
 
-  // Save examination result
-  const saveResult = (examResult) => {
-    const obtained = Number(
-      examResult.obtainedMarks ?? examResult.score ?? 0
-    );
+  // SAVE RESULT SECURELY TO MONGODB
+  const saveResult = async (result) => {
+    try {
+      const score = Number(
+        result.score ?? result.obtainedMarks ?? 0
+      );
 
-    const totalMarks = Number(
-      examResult.totalMarks ??
-      examResult.total ??
-      examResult.totalQuestions ??
-      0
-    );
+      const total = Number(
+        result.total ?? result.totalMarks ?? 20
+      );
 
-    const percentage = Number(
-      examResult.percentage ??
-      (totalMarks > 0 ? (obtained / totalMarks) * 100 : 0)
-    );
+      const percentage =
+        total > 0 ? Math.round((score / total) * 100) : 0;
 
-    const newResult = {
-      id: Date.now(),
-      examName: examResult.examName || "Online Examination",
+      const newResult = {
+        studentName: student.name,
+        studentRoll: student.roll || student.rollNumber || "",
+        studentEmail: student.email || "",
+        studentCourse: student.course || "BCA",
 
-      score: obtained,
-      total: totalMarks,
-      obtainedMarks: obtained,
-      totalMarks: totalMarks,
+        examName:
+          result.examName ||
+          result.examTitle ||
+          selectedExam?.title ||
+          "Government Exam",
 
-      correctAnswers: Number(
-        examResult.correctAnswers ?? obtained
-      ),
-      wrongAnswers: Number(examResult.wrongAnswers ?? 0),
-      unanswered: Number(examResult.unanswered ?? 0),
+        score,
+        total,
+        percentage,
 
-      percentage,
-      status: examResult.status || (percentage >= 40 ? "PASS" : "FAIL"),
+        obtainedMarks: score,
+        totalMarks: total,
 
-      studentName: student.name,
-      studentRoll: student.roll,
-      studentCourse: student.course,
-      studentEmail: student.email,
+        status: percentage >= 40 ? "Pass" : "Fail",
 
-      date: new Date().toLocaleDateString(),
-      time: new Date().toLocaleTimeString()
-    };
+        examDate: new Date().toLocaleDateString(),
+        examTime: new Date().toLocaleTimeString(),
+      };
 
-    const oldResults = getSavedResults();
-    const updatedResults = [...oldResults, newResult];
+      const token = localStorage.getItem("examflow_token");
 
-    localStorage.setItem(
-      "examflow_results",
-      JSON.stringify(updatedResults)
-    );
+      if (!token) {
+        alert("Login session expired. Please login again.");
+        return;
+      }
 
-    setResults(updatedResults);
-    setSelectedExam(null);
-    setShowExams(false);
-    setShowResults(true);
+      const response = await fetch(`${API_URL}/results`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(newResult),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(
+          data.message || "MongoDB result saving failed"
+        );
+      }
+
+      const resultToSave = data.result;
+
+      // SAVE A LOCAL COPY
+      const saved = JSON.parse(
+        localStorage.getItem("examflow_results") || "[]"
+      );
+
+      const allResults = Array.isArray(saved) ? saved : [];
+
+      allResults.push(resultToSave);
+
+      localStorage.setItem(
+        "examflow_results",
+        JSON.stringify(allResults)
+      );
+
+      setResults((previous) => [...previous, resultToSave]);
+
+      alert("Exam result saved successfully in MongoDB!");
+
+      setSelectedExam(null);
+      setShowExams(false);
+      setShowResults(true);
+    } catch (error) {
+      console.log("Result saving error:", error);
+      alert(error.message || "Result could not be saved!");
+    }
+  };
+
+  const openExams = () => {
+    setShowExams(true);
+    setShowResults(false);
     setShowProfile(false);
+    setSelectedExam(null);
+  };
+
+  const openResults = () => {
+    loadResults();
+    setShowResults(true);
+    setShowExams(false);
+    setShowProfile(false);
+    setSelectedExam(null);
+  };
+
+  const openProfile = () => {
+    setShowProfile(true);
+    setShowExams(false);
+    setShowResults(false);
+    setSelectedExam(null);
+  };
+
+  const goHome = () => {
+    setShowExams(false);
+    setShowResults(false);
+    setShowProfile(false);
+    setSelectedExam(null);
+    loadResults();
   };
 
   if (selectedExam) {
@@ -164,7 +275,7 @@ function StudentDashboard({ student: loggedInStudent, onLogout }) {
   if (showExams) {
     return (
       <AvailableExams
-        onBack={() => setShowExams(false)}
+        onBack={goHome}
         onStartExam={(exam) => setSelectedExam(exam)}
       />
     );
@@ -173,8 +284,8 @@ function StudentDashboard({ student: loggedInStudent, onLogout }) {
   if (showResults) {
     return (
       <MyResults
-        results={myResults}
-        onBack={() => setShowResults(false)}
+        results={results}
+        onBack={goHome}
       />
     );
   }
@@ -183,466 +294,372 @@ function StudentDashboard({ student: loggedInStudent, onLogout }) {
     return (
       <MyProfile
         student={student}
-        onBack={() => setShowProfile(false)}
+        onBack={goHome}
       />
     );
   }
 
   return (
     <div style={dashboardStyle}>
-
-      {/* HEADER */}
       <header style={headerStyle}>
-        <div style={brandContainer}>
-          <h1 style={brandTitle}>🎓 ExamFlow</h1>
-          <p style={brandSubtitle}>Student Dashboard</p>
+        <div>
+          <h1 style={logoStyle}>EXAMFLOW</h1>
+          <p style={headerSubtitle}>SMART EXAM PORTAL</p>
         </div>
 
         <div style={headerRight}>
-          <span style={studentBadge}>
-            👤 {student.name}
+          <span style={studentHeaderName}>
+            Welcome, {student.name}
           </span>
 
-          <button
-            style={logoutButton}
-            onClick={onLogout}
-          >
-            Logout ↗
+          <button style={logoutButton} onClick={onLogout}>
+            Logout
           </button>
         </div>
       </header>
 
-      {/* WELCOME SECTION */}
-      <section style={welcomeStyle}>
-        <h2>Welcome, {student.name}! 👋</h2>
+      <main style={mainStyle}>
+        <section style={welcomeStyle}>
+          <div>
+            <h1 style={welcomeTitle}>
+              Welcome to Student Dashboard!
+            </h1>
 
-        <p>
-          Roll Number: {student.roll} | Course: {student.course}
-        </p>
+            <p style={welcomeText}>
+              Learn, Practice and Test Your Knowledge.
+            </p>
 
-        <p>
-          All the best for your examination. Keep learning and keep growing!
-        </p>
-      </section>
+            <p style={studentInfo}>
+              Student: <strong>{student.name}</strong>
+              {" | "}
+              Roll No: <strong>{student.roll || student.rollNumber || "N/A"}</strong>
+              {" | "}
+              Course: <strong>{student.course || "BCA"}</strong>
+            </p>
+          </div>
 
-      {/* STATISTICS */}
-      <section style={statsContainer}>
+          <div style={welcomeEmoji}>🎓</div>
+        </section>
 
-        <div style={{ ...statCard, borderTop: "5px solid #4f46e5" }}>
-          <div style={statIcon}>📝</div>
-          <h3 style={statHeading}>Total Exams</h3>
-          <h1 style={{ ...statNumber, color: "#4338ca" }}>
-            {totalExams}
-          </h1>
-          <p style={statDescription}>Available Examinations</p>
-        </div>
+        <h2 style={sectionTitle}>Dashboard Overview</h2>
 
-        <div style={{ ...statCard, borderTop: "5px solid #0891b2" }}>
-          <div style={statIcon}>📚</div>
-          <h3 style={statHeading}>Exams Attended</h3>
-          <h1 style={{ ...statNumber, color: "#0891b2" }}>
-            {examsAttended}
-          </h1>
-          <p style={statDescription}>Your Exam Attempts</p>
-        </div>
+        <section style={statsContainer}>
+          <div style={{ ...statCard, ...totalExamCard }}>
+            <div style={statIcon}>📝</div>
+            <h3 style={whiteHeading}>Total Exams</h3>
+            <h1 style={statNumber}>{totalExams}</h1>
+            <p style={whiteDescription}>Available Examinations</p>
+          </div>
 
-        <div style={{ ...statCard, borderTop: "5px solid #059669" }}>
-          <div style={statIcon}>📊</div>
-          <h3 style={statHeading}>Average Score</h3>
-          <h1 style={{ ...statNumber, color: "#059669" }}>
-            {averageScore}%
-          </h1>
-          <p style={statDescription}>Your Average Percentage</p>
-        </div>
+          <div style={{ ...statCard, ...attendedCard }}>
+            <div style={statIcon}>📚</div>
+            <h3 style={whiteHeading}>Exams Attended</h3>
+            <h1 style={statNumber}>{examsAttended}</h1>
+            <p style={whiteDescription}>Completed Examinations</p>
+          </div>
 
-      </section>
+          <div style={{ ...statCard, ...averageCard }}>
+            <div style={statIcon}>🏆</div>
+            <h3 style={whiteHeading}>Average Score</h3>
+            <h1 style={statNumber}>{averageScore}%</h1>
+            <p style={whiteDescription}>Your Performance</p>
+          </div>
+        </section>
 
-      {/* MAIN DASHBOARD CARDS */}
-      <section style={sectionStyle}>
         <h2 style={sectionTitle}>Student Activities</h2>
-        <p style={sectionSubtitle}>
-          Choose an option to continue
-        </p>
 
-        <div style={cardContainer}>
-
-          <div style={actionCard}>
-            <div style={actionIcon}>📝</div>
-            <h2>Available Exams</h2>
-            <p>
-              View all available examinations and start your exam.
+        <section style={actionContainer}>
+          <div style={{ ...actionCard, ...examActionCard }}>
+            <div style={actionIcon}>📋</div>
+            <h2 style={actionHeading}>Available Exams</h2>
+            <p style={actionDescription}>
+              Explore government job examinations and practice questions.
             </p>
-            <button
-              style={actionButton}
-              onClick={() => setShowExams(true)}
-            >
-              View Exams →
+            <button style={examButton} onClick={openExams}>
+              Start Exam →
             </button>
           </div>
 
-          <div style={actionCard}>
+          <div style={{ ...actionCard, ...resultsActionCard }}>
             <div style={actionIcon}>📊</div>
-            <h2>My Results</h2>
-            <p>
-              Check your examination marks and performance.
+            <h2 style={actionHeading}>My Results</h2>
+            <p style={actionDescription}>
+              Check your examination marks and performance history.
             </p>
-            <button
-              style={actionButton}
-              onClick={() => setShowResults(true)}
-            >
-              View Results ({examsAttended}) →
+            <button style={resultsButton} onClick={openResults}>
+              View Results →
             </button>
           </div>
 
-          <div style={actionCard}>
+          <div style={{ ...actionCard, ...profileActionCard }}>
             <div style={actionIcon}>👤</div>
-            <h2>My Profile</h2>
-            <p>
-              View your personal student information.
+            <h2 style={actionHeading}>My Profile</h2>
+            <p style={actionDescription}>
+              View your personal and academic information.
             </p>
-            <button
-              style={actionButton}
-              onClick={() => setShowProfile(true)}
-            >
+            <button style={profileButton} onClick={openProfile}>
               View Profile →
             </button>
           </div>
+        </section>
 
-        </div>
-      </section>
-
-      {/* RECENT RESULTS */}
-      <section style={recentSection}>
-        <div style={recentHeader}>
-          <div>
-            <h2 style={sectionTitle}>📋 Recent Results</h2>
-            <p style={sectionSubtitle}>
-              Your latest examination performance
-            </p>
-          </div>
-
-          <button
-            style={smallButton}
-            onClick={() => setShowResults(true)}
-          >
-            View All
-          </button>
-        </div>
-
-        {recentResults.length === 0 ? (
-          <div style={emptyBox}>
-            <div style={{ fontSize: "40px" }}>📚</div>
-            <h3>No Results Yet</h3>
-            <p>
-              You have not attended any examination yet.
-              Start your first exam!
-            </p>
-            <button
-              style={actionButton}
-              onClick={() => setShowExams(true)}
-            >
-              Start Exam
+        <section style={recentSection}>
+          <div style={recentHeader}>
+            <h2 style={recentTitle}>Recent Examination Results</h2>
+            <button style={viewAllButton} onClick={openResults}>
+              View All
             </button>
           </div>
-        ) : (
-          <div style={tableWrapper}>
-            <table style={tableStyle}>
-              <thead>
-                <tr>
-                  <th style={thStyle}>Sl. No.</th>
-                  <th style={thStyle}>Exam Name</th>
-                  <th style={thStyle}>Marks</th>
-                  <th style={thStyle}>Percentage</th>
-                  <th style={thStyle}>Date</th>
-                </tr>
-              </thead>
 
-              <tbody>
-                {recentResults.map((result, index) => {
-                  const score = Number(
-                    result.obtainedMarks ?? result.score ?? 0
-                  );
+          {recentResults.length === 0 ? (
+            <div style={emptyResults}>
+              <div style={{ fontSize: "40px" }}>📚</div>
+              <h3>No Results Available</h3>
+              <p>You have not attended any examination yet.</p>
+              <button style={startButton} onClick={openExams}>
+                Start Your First Exam
+              </button>
+            </div>
+          ) : (
+            <div style={tableWrapper}>
+              <table style={tableStyle}>
+                <thead>
+                  <tr>
+                    <th style={thStyle}>Exam Name</th>
+                    <th style={thStyle}>Obtained Marks</th>
+                    <th style={thStyle}>Total Marks</th>
+                    <th style={thStyle}>Percentage</th>
+                    <th style={thStyle}>Status</th>
+                  </tr>
+                </thead>
 
-                  const total = Number(
-                    result.totalMarks ??
-                    result.total ??
-                    result.totalQuestions ??
-                    0
-                  );
+                <tbody>
+                  {recentResults.map((item, index) => {
+                    const percentage =
+                      Number(item.percentage) ||
+                      (Number(item.total) > 0
+                        ? Math.round(
+                            (Number(item.score) / Number(item.total)) * 100
+                          )
+                        : 0);
 
-                  const percentage = Number(
-                    result.percentage ??
-                    (total > 0 ? (score / total) * 100 : 0)
-                  );
+                    return (
+                      <tr key={item._id || index}>
+                        <td style={tdStyle}>
+                          {item.examName || "Government Exam"}
+                        </td>
 
-                  return (
-                    <tr key={result.id || index}>
-                      <td style={tdStyle}>{index + 1}</td>
-                      <td style={tdStyle}>{result.examName}</td>
-                      <td style={tdStyle}>
-                        {score}/{total}
-                      </td>
-                      <td style={tdStyle}>
-                        <span
-                          style={{
-                            ...percentageBadge,
-                            background:
-                              percentage >= 40 ? "#dcfce7" : "#fee2e2",
-                            color:
-                              percentage >= 40 ? "#166534" : "#991b1b"
-                          }}
-                        >
-                          {Math.round(percentage)}%
-                        </span>
-                      </td>
-                      <td style={tdStyle}>{result.date || "—"}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                        <td style={tdStyle}>
+                          {item.obtainedMarks ?? item.score ?? 0}
+                        </td>
 
-      {/* FOOTER */}
+                        <td style={tdStyle}>
+                          {item.totalMarks ?? item.total ?? 20}
+                        </td>
+
+                        <td style={tdStyle}>{percentage}%</td>
+
+                        <td style={tdStyle}>
+                          <span
+                            style={{
+                              ...statusBadge,
+                              background: percentage >= 40 ? "#dcfce7" : "#fee2e2",
+                              color: percentage >= 40 ? "#166534" : "#991b1b",
+                            }}
+                          >
+                            {percentage >= 40 ? "Pass" : "Fail"}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </main>
+
       <footer style={footerStyle}>
-        <h3 style={{ margin: "0 0 8px" }}>🎓 ExamFlow</h3>
-        <p>
-          Online Examination and Result Management System
-        </p>
-        <p style={{ fontSize: "13px" }}>
-          © 2026 ExamFlow. All Rights Reserved.
-        </p>
+        <h3>EXAMFLOW</h3>
+        <p>Smart Exam Portal | Learn • Practice • Succeed</p>
+        <p>© 2026 ExamFlow. All Rights Reserved.</p>
       </footer>
-
     </div>
   );
 }
 
-/* STYLES */
+// ================= STYLES =================
 
 const dashboardStyle = {
   minHeight: "100vh",
-  background: "#f1f5f9",
+  background: "#eef2ff",
   fontFamily: "Arial, sans-serif",
-  color: "#1e293b"
+  color: "#1e293b",
 };
 
 const headerStyle = {
-  background: "linear-gradient(120deg, #312e81, #4f46e5)",
+  background: "linear-gradient(120deg, #172554, #3730a3, #4f46e5)",
   color: "white",
-  padding: "22px 35px",
+  padding: "20px 5%",
   display: "flex",
   justifyContent: "space-between",
   alignItems: "center",
   flexWrap: "wrap",
-  gap: "20px",
-  boxShadow: "0 4px 12px rgba(0,0,0,0.15)"
+  gap: "15px",
+  boxShadow: "0 5px 18px rgba(30, 41, 59, 0.25)",
 };
 
-const brandContainer = {
-  display: "flex",
-  flexDirection: "column",
-  gap: "8px"
-};
-
-const brandTitle = {
+const logoStyle = {
   margin: 0,
-  fontSize: "34px",
-  lineHeight: "1.3"
+  fontSize: "27px",
+  fontWeight: "bold",
+  letterSpacing: "2px",
 };
 
-const brandSubtitle = {
-  margin: 0,
-  fontSize: "15px",
-  color: "#ddd6fe"
+const headerSubtitle = {
+  margin: "5px 0 0",
+  fontSize: "11px",
+  letterSpacing: "2px",
 };
 
 const headerRight = {
   display: "flex",
   alignItems: "center",
-  gap: "15px",
-  flexWrap: "wrap"
+  gap: "18px",
+  flexWrap: "wrap",
 };
 
-const studentBadge = {
-  background: "rgba(255,255,255,0.15)",
-  padding: "10px 15px",
-  borderRadius: "8px",
-  fontSize: "14px"
+const studentHeaderName = {
+  fontWeight: "bold",
+  fontSize: "15px",
 };
 
 const logoutButton = {
-  background: "#ef4444",
-  color: "white",
+  background: "#ffffff",
+  color: "#312e81",
   border: "none",
-  padding: "11px 22px",
   borderRadius: "8px",
+  padding: "10px 20px",
+  fontWeight: "bold",
   cursor: "pointer",
-  fontWeight: "bold"
+};
+
+const mainStyle = {
+  width: "90%",
+  maxWidth: "1250px",
+  margin: "auto",
+  padding: "30px 0 45px",
 };
 
 const welcomeStyle = {
-  background: "white",
-  margin: "28px 30px",
-  padding: "28px 20px",
-  borderRadius: "14px",
-  textAlign: "center",
-  boxShadow: "0 3px 12px rgba(0,0,0,0.06)"
+  background: "linear-gradient(120deg, #1e40af, #4338ca, #6d28d9)",
+  color: "white",
+  borderRadius: "18px",
+  padding: "30px",
+  display: "flex",
+  justifyContent: "space-between",
+  alignItems: "center",
+  gap: "20px",
+  flexWrap: "wrap",
+  boxShadow: "0 8px 22px rgba(67, 56, 202, 0.25)",
 };
+
+const welcomeTitle = { margin: "0 0 10px", fontSize: "27px" };
+const welcomeText = { margin: "0 0 15px", fontSize: "15px", opacity: 0.95 };
+const studentInfo = { margin: 0, fontSize: "13px", lineHeight: 1.8 };
+const welcomeEmoji = { fontSize: "65px" };
+const sectionTitle = { margin: "30px 0 18px", fontSize: "22px", color: "#1e1b4b" };
 
 const statsContainer = {
   display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
-  gap: "22px",
-  padding: "0 30px 30px"
+  gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+  gap: "20px",
 };
 
 const statCard = {
-  background: "white",
-  padding: "22px 15px",
-  borderRadius: "13px",
-  textAlign: "center",
-  boxShadow: "0 3px 12px rgba(0,0,0,0.06)"
+  borderRadius: "16px",
+  padding: "23px",
+  minHeight: "165px",
+  boxSizing: "border-box",
+  boxShadow: "0 8px 20px rgba(30, 41, 59, 0.15)",
 };
 
-const statIcon = {
-  fontSize: "32px"
-};
+const totalExamCard = { background: "linear-gradient(135deg, #2563eb, #1e3a8a)" };
+const attendedCard = { background: "linear-gradient(135deg, #9333ea, #581c87)" };
+const averageCard = { background: "linear-gradient(135deg, #059669, #064e3b)" };
+const statIcon = { fontSize: "30px", marginBottom: "10px" };
+const whiteHeading = { color: "#ffffff", margin: "5px 0", fontSize: "17px" };
+const statNumber = { color: "#ffffff", fontSize: "35px", margin: "8px 0" };
+const whiteDescription = { color: "#ffffff", opacity: 0.9, fontSize: "13px", margin: 0 };
 
-const statHeading = {
-  fontSize: "17px",
-  margin: "10px 0"
-};
-
-const statNumber = {
-  fontSize: "38px",
-  margin: "10px 0"
-};
-
-const statDescription = {
-  color: "#64748b",
-  fontSize: "13px",
-  margin: 0
-};
-
-const sectionStyle = {
-  padding: "10px 30px 35px"
-};
-
-const sectionTitle = {
-  fontSize: "23px",
-  margin: "0 0 8px"
-};
-
-const sectionSubtitle = {
-  color: "#64748b",
-  margin: "0 0 22px",
-  fontSize: "14px"
-};
-
-const cardContainer = {
+const actionContainer = {
   display: "grid",
   gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))",
-  gap: "24px"
+  gap: "20px",
 };
 
 const actionCard = {
-  background: "white",
-  padding: "28px 20px",
-  borderRadius: "14px",
-  textAlign: "center",
-  boxShadow: "0 3px 12px rgba(0,0,0,0.07)"
+  borderRadius: "16px",
+  padding: "25px",
+  minHeight: "235px",
+  boxSizing: "border-box",
+  boxShadow: "0 8px 20px rgba(30, 41, 59, 0.16)",
 };
 
-const actionIcon = {
-  fontSize: "42px",
-  marginBottom: "10px"
-};
+const examActionCard = { background: "linear-gradient(145deg, #1d4ed8, #1e3a8a)" };
+const resultsActionCard = { background: "linear-gradient(145deg, #7e22ce, #581c87)" };
+const profileActionCard = { background: "linear-gradient(145deg, #ea580c, #9a3412)" };
+const actionIcon = { fontSize: "35px", marginBottom: "12px" };
+const actionHeading = { color: "#ffffff", margin: "5px 0 12px", fontSize: "20px" };
+const actionDescription = { color: "#ffffff", opacity: 0.9, fontSize: "14px", lineHeight: 1.6, minHeight: "45px" };
 
-const actionButton = {
-  background: "#4338ca",
-  color: "white",
+const examButton = {
+  background: "#ffffff",
+  color: "#1d4ed8",
   border: "none",
-  padding: "11px 20px",
   borderRadius: "8px",
+  padding: "11px 18px",
+  fontWeight: "bold",
   cursor: "pointer",
-  marginTop: "12px",
-  fontWeight: "bold"
+  marginTop: "10px",
 };
+
+const resultsButton = { ...examButton, color: "#7e22ce" };
+const profileButton = { ...examButton, color: "#c2410c" };
 
 const recentSection = {
-  background: "white",
-  margin: "0 30px 35px",
+  background: "#ffffff",
+  borderRadius: "16px",
   padding: "25px",
-  borderRadius: "14px",
-  boxShadow: "0 3px 12px rgba(0,0,0,0.06)"
+  marginTop: "30px",
+  boxShadow: "0 5px 18px rgba(30, 41, 59, 0.08)",
 };
 
 const recentHeader = {
   display: "flex",
   justifyContent: "space-between",
   alignItems: "center",
+  gap: "12px",
   flexWrap: "wrap",
-  gap: "12px"
+  marginBottom: "20px",
 };
 
-const smallButton = {
-  background: "#059669",
-  color: "white",
-  border: "none",
-  padding: "10px 17px",
-  borderRadius: "7px",
-  cursor: "pointer"
-};
-
-const emptyBox = {
-  textAlign: "center",
-  background: "#f8fafc",
-  padding: "30px 15px",
-  borderRadius: "10px",
-  color: "#64748b"
-};
-
-const tableWrapper = {
-  width: "100%",
-  overflowX: "auto"
-};
-
-const tableStyle = {
-  width: "100%",
-  borderCollapse: "collapse",
-  minWidth: "600px"
-};
-
-const thStyle = {
-  background: "#e0e7ff",
-  color: "#312e81",
-  padding: "14px 12px",
-  textAlign: "left",
-  fontSize: "14px"
-};
-
-const tdStyle = {
-  padding: "14px 12px",
-  borderBottom: "1px solid #e2e8f0",
-  fontSize: "14px"
-};
-
-const percentageBadge = {
-  padding: "5px 10px",
-  borderRadius: "20px",
-  fontWeight: "bold",
-  fontSize: "13px"
-};
+const recentTitle = { margin: 0, color: "#1e1b4b", fontSize: "20px" };
+const viewAllButton = { background: "#312e81", color: "white", border: "none", borderRadius: "7px", padding: "9px 16px", cursor: "pointer", fontWeight: "bold" };
+const emptyResults = { textAlign: "center", padding: "30px 10px", color: "#64748b" };
+const startButton = { background: "linear-gradient(120deg, #2563eb, #4338ca)", color: "white", border: "none", borderRadius: "8px", padding: "12px 20px", cursor: "pointer", fontWeight: "bold", marginTop: "10px" };
+const tableWrapper = { width: "100%", overflowX: "auto" };
+const tableStyle = { width: "100%", borderCollapse: "collapse", minWidth: "650px" };
+const thStyle = { background: "linear-gradient(120deg, #312e81, #4f46e5)", color: "white", padding: "14px", textAlign: "left", fontSize: "13px" };
+const tdStyle = { padding: "14px", borderBottom: "1px solid #e2e8f0", fontSize: "13px" };
+const statusBadge = { display: "inline-block", padding: "6px 12px", borderRadius: "20px", fontWeight: "bold", fontSize: "12px" };
 
 const footerStyle = {
-  background: "#1e1b4b",
+  background: "linear-gradient(120deg, #172554, #312e81)",
   color: "white",
   textAlign: "center",
-  padding: "25px 15px",
-  marginTop: "20px"
+  padding: "22px",
 };
 
 export default StudentDashboard;

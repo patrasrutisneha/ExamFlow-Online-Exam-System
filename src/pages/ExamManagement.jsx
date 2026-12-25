@@ -1,63 +1,52 @@
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
-// Default exams
-const defaultExams = [
-  {
-    id: 1,
-    title: "Web Development",
-    subject: "HTML, CSS & JavaScript",
-    duration: 30,
-    marks: 20,
-  },
-  {
-    id: 2,
-    title: "Database Management",
-    subject: "DBMS & SQL",
-    duration: 45,
-    marks: 20,
-  },
-  {
-    id: 3,
-    title: "Computer Networks",
-    subject: "Networking Fundamentals",
-    duration: 30,
-    marks: 20,
-  },
-];
-
-function getSavedExams() {
-  try {
-    const savedExams = localStorage.getItem("examflow_exams");
-
-    if (savedExams !== null) {
-      return JSON.parse(savedExams);
-    }
-
-    return defaultExams;
-  } catch (error) {
-    console.error("Unable to load exams:", error);
-    return defaultExams;
-  }
-}
+const API_URL = "http://localhost:5000/api/exams";
 
 function ExamManagement({ onBack }) {
-  const [exams, setExams] = useState(getSavedExams);
-
+  const [exams, setExams] = useState([]);
   const [title, setTitle] = useState("");
   const [subject, setSubject] = useState("");
   const [duration, setDuration] = useState("");
   const [marks, setMarks] = useState("");
   const [editId, setEditId] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
-  // Save exams in browser storage
-  const saveExams = (updatedExams) => {
-    setExams(updatedExams);
-    localStorage.setItem(
-      "examflow_exams",
-      JSON.stringify(updatedExams)
-    );
+  const getAdminHeaders = () => {
+    const token = localStorage.getItem("examflow_admin_token");
+
+    return {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    };
   };
+
+  // LOAD EXAMS FROM MONGODB
+  const loadExams = async () => {
+    try {
+      setLoading(true);
+      setError("");
+
+      const response = await fetch(API_URL);
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Unable to load exams.");
+      }
+
+      setExams(data.exams || []);
+    } catch (err) {
+      setError(err.message || "Server connection failed.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadExams();
+  }, []);
 
   const resetForm = () => {
     setTitle("");
@@ -67,15 +56,11 @@ function ExamManagement({ onBack }) {
     setEditId(null);
   };
 
-  const handleSubmit = (e) => {
+  // ADD OR UPDATE EXAM
+  const handleSubmit = async (e) => {
     e.preventDefault();
 
-    if (
-      !title.trim() ||
-      !subject.trim() ||
-      !duration ||
-      !marks
-    ) {
+    if (!title.trim() || !subject.trim() || !duration || !marks) {
       alert("Please fill all fields!");
       return;
     }
@@ -85,49 +70,112 @@ function ExamManagement({ onBack }) {
       return;
     }
 
+    const token = localStorage.getItem("examflow_admin_token");
+
+    if (!token) {
+      alert("Admin login required. Please login again.");
+      return;
+    }
+
     const examData = {
-      id: editId !== null ? editId : Date.now(),
       title: title.trim(),
       subject: subject.trim(),
       duration: Number(duration),
       marks: Number(marks),
     };
 
-    if (editId !== null) {
-      const updatedExams = exams.map((exam) =>
-        exam.id === editId ? examData : exam
+    try {
+      setSaving(true);
+
+      const url = editId
+        ? `${API_URL}/${editId}`
+        : API_URL;
+
+      const response = await fetch(url, {
+        method: editId ? "PUT" : "POST",
+        headers: getAdminHeaders(),
+        body: JSON.stringify(
+          editId
+            ? examData
+            : {
+                ...examData,
+                examId: Date.now(),
+                color: "#4f46e5",
+                questions: [],
+                isActive: true,
+              }
+        ),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Unable to save exam.");
+      }
+
+      alert(
+        editId
+          ? "Exam updated successfully!"
+          : "New exam added successfully!"
       );
 
-      saveExams(updatedExams);
-      alert("Exam updated successfully!");
-    } else {
-      const updatedExams = [...exams, examData];
+      resetForm();
+      await loadExams();
+    } catch (err) {
+      alert(err.message || "Exam save failed!");
+    } finally {
+      setSaving(false);
+    }
+  };
 
-      saveExams(updatedExams);
-      alert("New exam added successfully!");
+  // EDIT EXAM
+  const handleEdit = (exam) => {
+    setEditId(exam._id);
+    setTitle(exam.title || "");
+    setSubject(exam.subject || "");
+    setDuration(String(exam.duration || ""));
+    setMarks(String(exam.marks || ""));
+
+    window.scrollTo({
+      top: 0,
+      behavior: "smooth",
+    });
+  };
+
+  // DELETE EXAM
+  const handleDelete = async (id) => {
+    if (!window.confirm("Are you sure you want to delete this exam?")) {
+      return;
     }
 
-    resetForm();
-  };
+    const token = localStorage.getItem("examflow_admin_token");
 
-  const handleEdit = (exam) => {
-    setEditId(exam.id);
-    setTitle(exam.title);
-    setSubject(exam.subject);
-    setDuration(String(exam.duration));
-    setMarks(String(exam.marks));
+    if (!token) {
+      alert("Admin login required. Please login again.");
+      return;
+    }
 
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
+    try {
+      const response = await fetch(`${API_URL}/${id}`, {
+        method: "DELETE",
+        headers: getAdminHeaders(),
+      });
 
-  const handleDelete = (id) => {
-    if (window.confirm("Are you sure you want to delete this exam?")) {
-      const updatedExams = exams.filter(
-        (exam) => exam.id !== id
-      );
+      const data = await response.json();
 
-      saveExams(updatedExams);
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || "Unable to delete exam.");
+      }
+
       alert("Exam deleted successfully!");
+
+      if (editId === id) {
+        resetForm();
+      }
+
+      await loadExams();
+    } catch (err) {
+      alert(err.message || "Exam delete failed!");
     }
   };
 
@@ -139,18 +187,13 @@ function ExamManagement({ onBack }) {
           <p>Add, edit and manage examinations</p>
         </div>
 
-        <button
-          style={styles.backButton}
-          onClick={onBack}
-        >
+        <button style={styles.backButton} onClick={onBack}>
           Back to Dashboard
         </button>
       </div>
 
       <div style={styles.formCard}>
-        <h2>
-          {editId !== null ? "Update Exam" : "Add New Exam"}
-        </h2>
+        <h2>{editId ? "Update Exam" : "Add New Exam"}</h2>
 
         <form onSubmit={handleSubmit}>
           <label>Exam Name</label>
@@ -190,11 +233,19 @@ function ExamManagement({ onBack }) {
           />
 
           <div style={styles.actions}>
-            <button type="submit" style={styles.saveButton}>
-              {editId !== null ? "Update Exam" : "Add Exam"}
+            <button
+              type="submit"
+              style={styles.saveButton}
+              disabled={saving}
+            >
+              {saving
+                ? "Please Wait..."
+                : editId
+                ? "Update Exam"
+                : "Add Exam"}
             </button>
 
-            {editId !== null && (
+            {editId && (
               <button
                 type="button"
                 style={styles.cancelButton}
@@ -208,50 +259,65 @@ function ExamManagement({ onBack }) {
       </div>
 
       <div style={styles.tableCard}>
-        <h2>All Exams ({exams.length})</h2>
+        <div style={styles.tableHeader}>
+          <h2>All Exams ({exams.length})</h2>
 
-        <div style={{ overflowX: "auto" }}>
-          <table style={styles.table}>
-            <thead>
-              <tr>
-                <th style={styles.cell}>Exam Name</th>
-                <th style={styles.cell}>Subject</th>
-                <th style={styles.cell}>Duration</th>
-                <th style={styles.cell}>Total Marks</th>
-                <th style={styles.cell}>Actions</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {exams.map((exam) => (
-                <tr key={exam.id}>
-                  <td style={styles.cell}>{exam.title}</td>
-                  <td style={styles.cell}>{exam.subject}</td>
-                  <td style={styles.cell}>{exam.duration} min</td>
-                  <td style={styles.cell}>{exam.marks}</td>
-
-                  <td style={styles.cell}>
-                    <button
-                      style={styles.editButton}
-                      onClick={() => handleEdit(exam)}
-                    >
-                      Edit
-                    </button>
-
-                    <button
-                      style={styles.deleteButton}
-                      onClick={() => handleDelete(exam.id)}
-                    >
-                      Delete
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <button
+            style={styles.refreshButton}
+            onClick={loadExams}
+          >
+            Refresh
+          </button>
         </div>
 
-        {exams.length === 0 && (
+        {loading ? (
+          <p>Loading exams...</p>
+        ) : error ? (
+          <p style={{ color: "red" }}>{error}</p>
+        ) : (
+          <div style={{ overflowX: "auto" }}>
+            <table style={styles.table}>
+              <thead>
+                <tr>
+                  <th style={styles.cell}>Exam Name</th>
+                  <th style={styles.cell}>Subject</th>
+                  <th style={styles.cell}>Duration</th>
+                  <th style={styles.cell}>Total Marks</th>
+                  <th style={styles.cell}>Actions</th>
+                </tr>
+              </thead>
+
+              <tbody>
+                {exams.map((exam) => (
+                  <tr key={exam._id}>
+                    <td style={styles.cell}>{exam.title}</td>
+                    <td style={styles.cell}>{exam.subject}</td>
+                    <td style={styles.cell}>{exam.duration} min</td>
+                    <td style={styles.cell}>{exam.marks}</td>
+
+                    <td style={styles.cell}>
+                      <button
+                        style={styles.editButton}
+                        onClick={() => handleEdit(exam)}
+                      >
+                        Edit
+                      </button>
+
+                      <button
+                        style={styles.deleteButton}
+                        onClick={() => handleDelete(exam._id)}
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {!loading && !error && exams.length === 0 && (
           <p>No exams available.</p>
         )}
       </div>
@@ -300,6 +366,23 @@ const styles = {
     padding: "25px",
     borderRadius: "12px",
     boxShadow: "0 3px 12px rgba(0,0,0,0.06)",
+  },
+
+  tableHeader: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: "10px",
+  },
+
+  refreshButton: {
+    padding: "9px 16px",
+    background: "#0f766e",
+    color: "white",
+    border: "none",
+    borderRadius: "6px",
+    cursor: "pointer",
   },
 
   input: {
